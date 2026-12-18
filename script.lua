@@ -15,20 +15,26 @@ end)
 
 -- GUI
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "EchelonSpecGUI"
+ScreenGui.Name = "EchoSpecGUI"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 1000
 ScreenGui.Parent = game:GetService("CoreGui")
 
+local FULL_SIZE = UDim2.new(0, 270, 0, 280)
+local MIN_SIZE = UDim2.new(0, 270, 0, 40)
+
 local Frame = Instance.new("Frame")
-Frame.Size = UDim2.new(0, 270, 0, 280)
+Frame.Size = UDim2.new(0, 270, 0, 0)
 Frame.Position = UDim2.new(0.5, -135, 0.5, -140)
 Frame.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
 Frame.BorderSizePixel = 0
+Frame.ClipsDescendants = true
 Frame.Parent = ScreenGui
 
-Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 12)
+local FrameCorner = Instance.new("UICorner")
+FrameCorner.CornerRadius = UDim.new(0, 12)
+FrameCorner.Parent = Frame
 
 local FrameStroke = Instance.new("UIStroke")
 FrameStroke.Color = Color3.fromRGB(150, 0, 255)
@@ -36,12 +42,16 @@ FrameStroke.Thickness = 2
 FrameStroke.Transparency = 0.4
 FrameStroke.Parent = Frame
 
--- Заголовок
+local FrameScale = Instance.new("UIScale")
+FrameScale.Scale = 0.92
+FrameScale.Parent = Frame
+
+-- Заголовок (название изменено без правок стиля)
 local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.new(0, 140, 0, 25)
 TitleLabel.Position = UDim2.new(0, 12, 0, 8)
 TitleLabel.BackgroundTransparency = 1
-TitleLabel.Text = "Echelon Spec"
+TitleLabel.Text = "Echo Spec"
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 TitleLabel.TextSize = 18
@@ -137,10 +147,11 @@ SpecStroke.Thickness = 1.5
 SpecStroke.Transparency = 0.4
 SpecStroke.Parent = SpecButton
 
--- Состояние слежки
+-- Состояние поворота камеры (от твоего лица)
 local SelectedPlayer = nil
 local SpecActive = false
 local SpecConnection = nil
+local AIM_SMOOTHNESS = 0.22 -- 0..1: меньше = плавнее, ближе к 1 = резче
 
 local function StopSpec()
 	SpecActive = false
@@ -150,13 +161,6 @@ local function StopSpec()
 	if SpecConnection then
 		SpecConnection:Disconnect()
 		SpecConnection = nil
-	end
-
-	Camera.CameraType = Enum.CameraType.Custom
-	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum then
-		Camera.CameraSubject = hum
 	end
 end
 
@@ -170,21 +174,24 @@ local function StartSpec(targetPlayer)
 	SpecButton.Text = "Spec: ON (" .. targetPlayer.Name .. ")"
 	SpecButton.BackgroundColor3 = Color3.fromRGB(150, 0, 255)
 
-	local offset = Vector3.new(0, 5, 11)
-	Camera.CameraType = Enum.CameraType.Scriptable
-
 	SpecConnection = RunService.RenderStepped:Connect(function()
 		if not SpecActive or not SelectedPlayer or not SelectedPlayer.Parent then
 			StopSpec()
 			return
 		end
 
-		local char = SelectedPlayer.Character
-		local root = char and char:FindFirstChild("HumanoidRootPart")
-		if root then
-			local camPos = root.Position + offset
-			Camera.CFrame = CFrame.lookAt(camPos, root.Position + Vector3.new(0, 1.5, 0))
+		local targetChar = SelectedPlayer.Character
+		local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+		if not targetRoot then
+			return
 		end
+
+		local camPos = Camera.CFrame.Position
+		local aimPoint = targetRoot.Position + Vector3.new(0, 1.5, 0)
+		local desiredCFrame = CFrame.lookAt(camPos, aimPoint)
+
+		-- Сохраняем позицию камеры (1-е или 3-е лицо), меняем только направление взгляда
+		Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, AIM_SMOOTHNESS)
 	end)
 end
 
@@ -269,18 +276,73 @@ UserInputService.InputChanged:Connect(function(input)
 	end
 end)
 
--- Закрытие и сворачивание
+-- Анимация открытия
+TweenService:Create(Frame, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = FULL_SIZE }):Play()
+TweenService:Create(FrameScale, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+
+-- Плавное закрытие
+local Closing = false
 CloseButton.MouseButton1Click:Connect(function()
+	if Closing then
+		return
+	end
+	Closing = true
 	StopSpec()
-	ScreenGui:Destroy()
+
+	local closeSizeTween = TweenService:Create(
+		Frame,
+		TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
+		{ Size = UDim2.new(0, 270, 0, 0) }
+	)
+	local closeScaleTween = TweenService:Create(
+		FrameScale,
+		TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
+		{ Scale = 0.92 }
+	)
+	local closeStrokeTween = TweenService:Create(
+		FrameStroke,
+		TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ Transparency = 1 }
+	)
+
+	closeSizeTween:Play()
+	closeScaleTween:Play()
+	closeStrokeTween:Play()
+
+	closeSizeTween.Completed:Connect(function()
+		ScreenGui:Destroy()
+	end)
 end)
 
+-- Плавное сворачивание/разворачивание
 local Minimized = false
 MinimizeButton.MouseButton1Click:Connect(function()
+	if Closing then
+		return
+	end
 	Minimized = not Minimized
 	MinimizeButton.Text = Minimized and "+" or "-"
-	SelectedLabel.Visible = not Minimized
-	PlayerList.Visible = not Minimized
-	SpecButton.Visible = not Minimized
-	Frame.Size = Minimized and UDim2.new(0, 270, 0, 40) or UDim2.new(0, 270, 0, 280)
+
+	if not Minimized then
+		SelectedLabel.Visible = true
+		PlayerList.Visible = true
+		SpecButton.Visible = true
+	end
+
+	local tween = TweenService:Create(
+		Frame,
+		TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+		{ Size = Minimized and MIN_SIZE or FULL_SIZE }
+	)
+	tween:Play()
+
+	if Minimized then
+		tween.Completed:Connect(function()
+			if Minimized and not Closing then
+				SelectedLabel.Visible = false
+				PlayerList.Visible = false
+				SpecButton.Visible = false
+			end
+		end)
+	end
 end)
