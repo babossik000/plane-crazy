@@ -1,0 +1,390 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+local LocalPlayer = Players.LocalPlayer
+
+-- Anti-AFK
+warn("Anti afk running")
+LocalPlayer.Idled:Connect(function()
+	warn("Anti afk ran")
+	VirtualUser:CaptureController()
+	VirtualUser:ClickButton2(Vector2.new())
+end)
+
+-- GUI Kurulumu (на базе первого скрипта)
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ScanGUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.DisplayOrder = 1000
+ScreenGui.Parent = game:GetService("CoreGui")
+
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.new(0, 250, 0, 150)
+Frame.Position = UDim2.new(0.5, -125, 0.5, -75)
+Frame.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+Frame.BorderSizePixel = 0
+Frame.Parent = ScreenGui
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 12)
+UICorner.Parent = Frame
+
+local UIStroke = Instance.new("UIStroke")
+UIStroke.Color = Color3.fromRGB(150, 0, 255)
+UIStroke.Thickness = 2
+UIStroke.Transparency = 0.5
+UIStroke.Parent = Frame
+
+-- Название скрипта
+local EchelonLabel = Instance.new("TextLabel")
+EchelonLabel.Size = UDim2.new(0, 120, 0, 25)
+EchelonLabel.Position = UDim2.new(0, 10, 0, 8)
+EchelonLabel.BackgroundTransparency = 1
+EchelonLabel.Text = "Scan"
+EchelonLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+EchelonLabel.TextSize = 18
+EchelonLabel.Font = Enum.Font.GothamBold
+EchelonLabel.Parent = Frame
+
+local EchelonGlow = Instance.new("UIGradient")
+EchelonGlow.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 0, 0)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(150, 0, 255)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(100, 0, 150))
+})
+EchelonGlow.Parent = EchelonLabel
+local tweenEchelon = TweenService:Create(
+	EchelonGlow,
+	TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+	{ Rotation = 360 }
+)
+tweenEchelon:Play()
+
+-- Kapatma Butonu
+local CloseButton = Instance.new("TextButton")
+CloseButton.Size = UDim2.new(0, 25, 0, 25)
+CloseButton.Position = UDim2.new(1, -35, 0, 8)
+CloseButton.BackgroundColor3 = Color3.fromRGB(100, 0, 150)
+CloseButton.Text = "X"
+CloseButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseButton.TextSize = 14
+CloseButton.Font = Enum.Font.GothamBold
+CloseButton.Parent = Frame
+
+local CloseCorner = Instance.new("UICorner")
+CloseCorner.CornerRadius = UDim.new(0, 5)
+CloseCorner.Parent = CloseButton
+
+-- Küçültme Butonu
+local MinimizeButton = Instance.new("TextButton")
+MinimizeButton.Size = UDim2.new(0, 25, 0, 25)
+MinimizeButton.Position = UDim2.new(1, -65, 0, 8)
+MinimizeButton.BackgroundColor3 = Color3.fromRGB(50, 0, 75)
+MinimizeButton.Text = "-"
+MinimizeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinimizeButton.TextSize = 14
+MinimizeButton.Font = Enum.Font.GothamBold
+MinimizeButton.Parent = Frame
+
+local MinimizeCorner = Instance.new("UICorner")
+MinimizeCorner.CornerRadius = UDim.new(0, 5)
+MinimizeCorner.Parent = MinimizeButton
+
+-- Buton
+local function CreateButton(name, yPos)
+	local Button = Instance.new("TextButton")
+	Button.Size = UDim2.new(0, 210, 0, 46)
+	Button.Position = UDim2.new(0, 20, 0, yPos)
+	Button.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+	Button.Text = name .. ": OFF"
+	Button.TextColor3 = Color3.fromRGB(255, 255, 255)
+	Button.TextSize = 14
+	Button.Font = Enum.Font.Gotham
+	Button.Parent = Frame
+
+	local ButtonCorner = Instance.new("UICorner")
+	ButtonCorner.CornerRadius = UDim.new(0, 8)
+	ButtonCorner.Parent = Button
+
+	local ButtonGlow = Instance.new("UIStroke")
+	ButtonGlow.Color = Color3.fromRGB(150, 0, 255)
+	ButtonGlow.Thickness = 1.5
+	ButtonGlow.Transparency = 0.5
+	ButtonGlow.Parent = Button
+
+	Button.MouseEnter:Connect(function()
+		TweenService:Create(Button, TweenInfo.new(0.3), { Size = UDim2.new(0, 215, 0, 48) }):Play()
+		TweenService:Create(ButtonGlow, TweenInfo.new(0.3), { Transparency = 0 }):Play()
+	end)
+	Button.MouseLeave:Connect(function()
+		TweenService:Create(Button, TweenInfo.new(0.3), { Size = UDim2.new(0, 210, 0, 46) }):Play()
+		TweenService:Create(ButtonGlow, TweenInfo.new(0.3), { Transparency = 0.5 }):Play()
+	end)
+
+	return Button
+end
+
+local XRayButton = CreateButton("X-Ray", 66)
+
+-- GUI Sürükleme
+local dragging
+local dragInput
+local dragStart
+local startPos
+
+local function update(input)
+	local delta = input.Position - dragStart
+	Frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+end
+
+Frame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = Frame.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+
+Frame.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+		dragInput = input
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if input == dragInput and dragging then
+		update(input)
+	end
+end)
+
+-- X-Ray Logic
+local XRayActive = false
+local HIGHLIGHT_NAME = "EchelonScanHighlight"
+local TrackedHighlights = {} -- [Model] = { hl = Highlight, isPlayer = boolean, humanoid = Humanoid? }
+
+local PLAYER_FILL = Color3.fromRGB(255, 130, 0) -- оранжевый
+local PLAYER_OUTLINE = Color3.fromRGB(255, 185, 80)
+local NPC_FILL = Color3.fromRGB(255, 35, 35) -- красный
+local NPC_OUTLINE = Color3.fromRGB(255, 110, 110)
+
+local LOW_HP_THRESHOLD = 30
+local BLINK_INTERVAL = 0.5
+local blinkElapsed = 0
+local blinkVisible = true
+
+local function IsPlayerCharacter(model)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character == model then
+			return true
+		end
+	end
+	return Players:GetPlayerFromCharacter(model) ~= nil
+end
+
+local function IsNpcModel(model)
+	if not model:IsA("Model") or model == LocalPlayer.Character then
+		return false
+	end
+	if IsPlayerCharacter(model) then
+		return false
+	end
+
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		return humanoid.Health > 0
+	end
+
+	if model:FindFirstChild("HumanoidRootPart") and model:FindFirstChildOfClass("AnimationController") then
+		return true
+	end
+
+	return false
+end
+
+local function ApplyHighlightTransparency(hl, visible)
+	if not visible then
+		hl.FillTransparency = 1
+		hl.OutlineTransparency = 1
+		return
+	end
+
+	hl.FillTransparency = 0.45
+	hl.OutlineTransparency = 0.05
+end
+
+local function ApplyHighlight(model, isPlayer)
+	if not model or not model.Parent then
+		return
+	end
+
+	local entry = TrackedHighlights[model]
+	local hl = entry and entry.hl
+
+	if not hl or not hl.Parent then
+		hl = model:FindFirstChild(HIGHLIGHT_NAME)
+		if not hl then
+			hl = Instance.new("Highlight")
+			hl.Name = HIGHLIGHT_NAME
+			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+			hl.Parent = model
+		end
+	end
+
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	TrackedHighlights[model] = {
+		hl = hl,
+		isPlayer = isPlayer,
+		humanoid = humanoid,
+	}
+
+	hl.Enabled = true
+	if isPlayer then
+		hl.FillColor = PLAYER_FILL
+		hl.OutlineColor = PLAYER_OUTLINE
+		local lowHp = humanoid and humanoid.Health > 0 and humanoid.Health <= LOW_HP_THRESHOLD
+		ApplyHighlightTransparency(hl, lowHp and blinkVisible or true)
+	else
+		hl.FillColor = NPC_FILL
+		hl.OutlineColor = NPC_OUTLINE
+		ApplyHighlightTransparency(hl, true)
+	end
+end
+
+local function RemoveHighlight(model)
+	local entry = TrackedHighlights[model]
+	if entry then
+		if entry.hl and entry.hl.Parent then
+			entry.hl:Destroy()
+		end
+		TrackedHighlights[model] = nil
+	end
+
+	local existing = model:FindFirstChild(HIGHLIGHT_NAME)
+	if existing and existing:IsA("Highlight") then
+		existing:Destroy()
+	end
+end
+
+local function ClearAllHighlights()
+	for model, entry in pairs(TrackedHighlights) do
+		if entry and entry.hl and entry.hl.Parent then
+			entry.hl:Destroy()
+		end
+		TrackedHighlights[model] = nil
+	end
+end
+
+local function UpdatePlayerBlink()
+	for model, entry in pairs(TrackedHighlights) do
+		if entry and entry.isPlayer and entry.hl and entry.hl.Parent then
+			local humanoid = entry.humanoid
+			if not humanoid or not humanoid.Parent then
+				humanoid = model:FindFirstChildOfClass("Humanoid")
+				entry.humanoid = humanoid
+			end
+
+			local lowHp = humanoid and humanoid.Health > 0 and humanoid.Health <= LOW_HP_THRESHOLD
+			ApplyHighlightTransparency(entry.hl, lowHp and blinkVisible or true)
+		end
+	end
+end
+
+local function RefreshHighlights()
+	if not XRayActive then
+		ClearAllHighlights()
+		return
+	end
+
+	local activeModels = {}
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			activeModels[plr.Character] = true
+			ApplyHighlight(plr.Character, true)
+		end
+	end
+
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("Model") and not activeModels[desc] and IsNpcModel(desc) then
+			activeModels[desc] = true
+			ApplyHighlight(desc, false)
+		end
+	end
+
+	for model, entry in pairs(TrackedHighlights) do
+		local deadNpc = false
+		if entry and not entry.isPlayer then
+			local humanoid = entry.humanoid or model:FindFirstChildOfClass("Humanoid")
+			if humanoid and humanoid.Health <= 0 then
+				deadNpc = true
+			end
+		end
+
+		if deadNpc or not activeModels[model] or not model.Parent then
+			RemoveHighlight(model)
+		end
+	end
+end
+
+local scanElapsed = 0
+local ScanConnection = RunService.Heartbeat:Connect(function(dt)
+	if not XRayActive then
+		return
+	end
+
+	blinkElapsed += dt
+	if blinkElapsed >= BLINK_INTERVAL then
+		blinkElapsed -= BLINK_INTERVAL
+		blinkVisible = not blinkVisible
+		UpdatePlayerBlink()
+	end
+
+	scanElapsed += dt
+	if scanElapsed >= 0.5 then
+		scanElapsed = 0
+		RefreshHighlights()
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(plr)
+	if plr.Character then
+		RemoveHighlight(plr.Character)
+	end
+end)
+
+XRayButton.MouseButton1Click:Connect(function()
+	XRayActive = not XRayActive
+	blinkElapsed = 0
+	blinkVisible = true
+	XRayButton.Text = "X-Ray: " .. (XRayActive and "ON" or "OFF")
+	XRayButton.BackgroundColor3 = XRayActive and Color3.fromRGB(150, 0, 255) or Color3.fromRGB(20, 20, 20)
+	RefreshHighlights()
+end)
+
+-- Buton İşlevleri
+CloseButton.MouseButton1Click:Connect(function()
+	XRayActive = false
+	if ScanConnection then
+		ScanConnection:Disconnect()
+		ScanConnection = nil
+	end
+	ClearAllHighlights()
+	ScreenGui:Destroy()
+end)
+
+local Minimized = false
+MinimizeButton.MouseButton1Click:Connect(function()
+	Minimized = not Minimized
+	MinimizeButton.Text = Minimized and "+" or "-"
+	XRayButton.Visible = not Minimized
+	Frame.Size = Minimized and UDim2.new(0, 250, 0, 40) or UDim2.new(0, 250, 0, 150)
+end)
