@@ -17,7 +17,7 @@ end)
 local FULL_SIZE = UDim2.new(0, 250, 0, 196)
 local MIN_SIZE = UDim2.new(0, 250, 0, 40)
 
--- GUI Kurulumu (на базе первого скрипта)
+-- GUI Kurulumu
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "ScanGUI"
 ScreenGui.ResetOnSpawn = false
@@ -96,7 +96,7 @@ MinimizeButton.Parent = Frame
 
 local MinimizeCorner = Instance.new("UICorner")
 MinimizeCorner.CornerRadius = UDim.new(0, 5)
-MinimizeCorner.Parent = MinimizeButton
+MinimizeButton.Parent = MinimizeButton
 
 -- Butonlar
 local function CreateButton(name, yPos, height, initialText)
@@ -176,23 +176,56 @@ end)
 -- Scan / X-Ray Logic
 local XRayActive = false
 local HIGHLIGHT_NAME = "EchelonScanHighlight"
-local TrackedHighlights = {} -- [Model] = { model = Model, hl = Highlight, isPlayer = boolean, humanoid = Humanoid? }
+local TrackedHighlights = {} -- [Model] = { model = Model, hl = Highlight, isPlayer = boolean, humanoid = Humanoid?, root = BasePart? }
+local CachedNpcModels = {} -- [Model] = true
 
 local PLAYER_FILL = Color3.fromRGB(255, 130, 0)
 local PLAYER_OUTLINE = Color3.fromRGB(255, 185, 80)
 local NPC_FILL = Color3.fromRGB(255, 35, 35)
 local NPC_OUTLINE = Color3.fromRGB(255, 110, 110)
 
+local MAX_HIGHLIGHT_DISTANCE = 70 -- studs (шаги)
+local MAX_DISTANCE_SQ = MAX_HIGHLIGHT_DISTANCE * MAX_HIGHLIGHT_DISTANCE
+
 local NPC_MIN_HP = 1
 local LOW_HP_THRESHOLD = 30
 local PLAYER_SCAN_INTERVAL = 2.0
-local NPC_SCAN_INTERVAL = 0.5
+local NPC_RANGE_INTERVAL = 0.4
+local NPC_CACHE_INTERVAL = 4.0
 local RADAR_PULSE_PERIOD = 2.0
+local RADAR_UPDATE_INTERVAL = 0.1
 local LOW_HP_BLINK_INTERVAL = 0.5
 
 local radarClock = 0
+local radarUpdateElapsed = 0
 local lowHpBlinkElapsed = 0
 local lowHpBlinkVisible = true
+local npcCacheDirty = true
+
+local function GetOriginPosition()
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if root then
+		return root.Position
+	end
+	local cam = Workspace.CurrentCamera
+	return cam and cam.CFrame.Position or nil
+end
+
+local function IsWithinRange(model, cachedRoot, origin)
+	if not origin then
+		return false
+	end
+	local root = cachedRoot
+	if not root or not root.Parent then
+		root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	end
+	if not root then
+		return false
+	end
+	local delta = root.Position - origin
+	return (delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z) <= MAX_DISTANCE_SQ
+end
 
 local function IsPlayerCharacter(model)
 	for _, plr in ipairs(Players:GetPlayers()) do
@@ -204,7 +237,7 @@ local function IsPlayerCharacter(model)
 end
 
 local function IsNpcModel(model)
-	if not model:IsA("Model") or model == LocalPlayer.Character then
+	if not model or not model.Parent or not model:IsA("Model") or model == LocalPlayer.Character then
 		return false
 	end
 	if IsPlayerCharacter(model) then
@@ -221,6 +254,16 @@ local function IsNpcModel(model)
 	end
 
 	return false
+end
+
+local function RebuildNpcCache()
+	table.clear(CachedNpcModels)
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("Model") and IsNpcModel(desc) then
+			CachedNpcModels[desc] = true
+		end
+	end
+	npcCacheDirty = false
 end
 
 local function ComputeRadarTransparency(phase01)
@@ -273,11 +316,13 @@ local function ApplyHighlight(model, isPlayer)
 	end
 
 	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
 	entry = {
 		model = model,
 		hl = hl,
 		isPlayer = isPlayer,
 		humanoid = humanoid,
+		root = root,
 	}
 	TrackedHighlights[model] = entry
 
@@ -304,20 +349,23 @@ local function RemoveHighlight(model)
 		TrackedHighlights[model] = nil
 	end
 
-	local existing = model:FindFirstChild(HIGHLIGHT_NAME)
+	local existing = model and model:FindFirstChild(HIGHLIGHT_NAME)
 	if existing and existing:IsA("Highlight") then
 		existing:Destroy()
 	end
 end
 
-local function ClearAllHighlights()
+local function ClearTrackedHighlights()
 	for model, entry in pairs(TrackedHighlights) do
 		if entry and entry.hl and entry.hl.Parent then
 			entry.hl:Destroy()
 		end
 		TrackedHighlights[model] = nil
 	end
+end
 
+local function ClearAllHighlightsDeep()
+	ClearTrackedHighlights()
 	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("Highlight") and desc.Name == HIGHLIGHT_NAME then
 			desc:Destroy()
@@ -330,11 +378,17 @@ local function RefreshPlayers()
 		return
 	end
 
+	local origin = GetOriginPosition()
 	local activePlayers = {}
+
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and plr.Character then
-			activePlayers[plr.Character] = true
-			ApplyHighlight(plr.Character, true)
+		local char = plr.Character
+		if plr ~= LocalPlayer and char and char.Parent then
+			local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+			if IsWithinRange(char, root, origin) then
+				activePlayers[char] = true
+				ApplyHighlight(char, true)
+			end
 		end
 	end
 
@@ -350,11 +404,27 @@ local function RefreshNpcs()
 		return
 	end
 
+	if npcCacheDirty then
+		RebuildNpcCache()
+	end
+
+	local origin = GetOriginPosition()
 	local activeNpcs = {}
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("Model") and not (TrackedHighlights[desc] and TrackedHighlights[desc].isPlayer) and IsNpcModel(desc) then
-			activeNpcs[desc] = true
-			ApplyHighlight(desc, false)
+
+	for model in pairs(CachedNpcModels) do
+		if not model.Parent or IsPlayerCharacter(model) then
+			CachedNpcModels[model] = nil
+		else
+			local humanoid = model:FindFirstChildOfClass("Humanoid")
+			if humanoid and humanoid.Health <= NPC_MIN_HP then
+				CachedNpcModels[model] = nil
+			else
+				local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+				if IsWithinRange(model, root, origin) then
+					activeNpcs[model] = true
+					ApplyHighlight(model, false)
+				end
+			end
 		end
 	end
 
@@ -378,8 +448,30 @@ local function UpdateRadarPulse()
 	end
 end
 
+-- Инкрементальное обновление кэша NPC без полного скана мира
+local descAddedConn = Workspace.DescendantAdded:Connect(function(desc)
+	if desc:IsA("Humanoid") then
+		local model = desc.Parent
+		if model and model:IsA("Model") and not IsPlayerCharacter(model) and desc.Health > NPC_MIN_HP then
+			CachedNpcModels[model] = true
+		end
+	elseif desc:IsA("Model") and IsNpcModel(desc) then
+		CachedNpcModels[desc] = true
+	end
+end)
+
+local descRemovingConn = Workspace.DescendantRemoving:Connect(function(desc)
+	if desc:IsA("Model") then
+		CachedNpcModels[desc] = nil
+		if TrackedHighlights[desc] then
+			RemoveHighlight(desc)
+		end
+	end
+end)
+
 local playerElapsed = PLAYER_SCAN_INTERVAL
-local npcElapsed = NPC_SCAN_INTERVAL
+local npcRangeElapsed = NPC_RANGE_INTERVAL
+local npcCacheElapsed = 0
 
 local ScanConnection = RunService.Heartbeat:Connect(function(dt)
 	if not XRayActive then
@@ -387,6 +479,11 @@ local ScanConnection = RunService.Heartbeat:Connect(function(dt)
 	end
 
 	radarClock += dt
+	radarUpdateElapsed += dt
+	if radarUpdateElapsed >= RADAR_UPDATE_INTERVAL then
+		radarUpdateElapsed = 0
+		UpdateRadarPulse()
+	end
 
 	lowHpBlinkElapsed += dt
 	if lowHpBlinkElapsed >= LOW_HP_BLINK_INTERVAL then
@@ -394,17 +491,21 @@ local ScanConnection = RunService.Heartbeat:Connect(function(dt)
 		lowHpBlinkVisible = not lowHpBlinkVisible
 	end
 
-	UpdateRadarPulse()
-
 	playerElapsed += dt
 	if playerElapsed >= PLAYER_SCAN_INTERVAL then
 		playerElapsed = 0
 		RefreshPlayers()
 	end
 
-	npcElapsed += dt
-	if npcElapsed >= NPC_SCAN_INTERVAL then
-		npcElapsed = 0
+	npcCacheElapsed += dt
+	if npcCacheElapsed >= NPC_CACHE_INTERVAL then
+		npcCacheElapsed = 0
+		npcCacheDirty = true
+	end
+
+	npcRangeElapsed += dt
+	if npcRangeElapsed >= NPC_RANGE_INTERVAL then
+		npcRangeElapsed = 0
 		RefreshNpcs()
 	end
 end)
@@ -418,29 +519,34 @@ end)
 XRayButton.MouseButton1Click:Connect(function()
 	XRayActive = not XRayActive
 	radarClock = 0
+	radarUpdateElapsed = 0
 	lowHpBlinkElapsed = 0
 	lowHpBlinkVisible = true
 	playerElapsed = PLAYER_SCAN_INTERVAL
-	npcElapsed = NPC_SCAN_INTERVAL
+	npcRangeElapsed = NPC_RANGE_INTERVAL
+	npcCacheDirty = true
 
 	XRayButton.Text = "X-Ray: " .. (XRayActive and "ON" or "OFF")
 	XRayButton.BackgroundColor3 = XRayActive and Color3.fromRGB(150, 0, 255) or Color3.fromRGB(20, 20, 20)
 
 	if XRayActive then
+		RebuildNpcCache()
 		RefreshPlayers()
 		RefreshNpcs()
 	else
-		ClearAllHighlights()
+		ClearTrackedHighlights()
 	end
 end)
 
 ClearButton.MouseButton1Click:Connect(function()
-	ClearAllHighlights()
+	ClearAllHighlightsDeep()
 	radarClock = 0
+	radarUpdateElapsed = 0
 	lowHpBlinkElapsed = 0
 	lowHpBlinkVisible = true
 	playerElapsed = 0
-	npcElapsed = 0
+	npcRangeElapsed = 0
+	npcCacheDirty = true
 
 	ClearButton.Text = "Cleared!"
 	task.delay(0.6, function()
@@ -450,6 +556,7 @@ ClearButton.MouseButton1Click:Connect(function()
 	end)
 
 	if XRayActive then
+		RebuildNpcCache()
 		RefreshPlayers()
 		RefreshNpcs()
 	end
@@ -462,7 +569,16 @@ CloseButton.MouseButton1Click:Connect(function()
 		ScanConnection:Disconnect()
 		ScanConnection = nil
 	end
-	ClearAllHighlights()
+	if descAddedConn then
+		descAddedConn:Disconnect()
+		descAddedConn = nil
+	end
+	if descRemovingConn then
+		descRemovingConn:Disconnect()
+		descRemovingConn = nil
+	end
+	ClearTrackedHighlights()
+	table.clear(CachedNpcModels)
 	ScreenGui:Destroy()
 end)
 
