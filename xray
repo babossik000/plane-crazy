@@ -3,34 +3,54 @@ local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
-local VirtualUser = game:GetService("VirtualUser")
-local LocalPlayer = Players.LocalPlayer
 
--- Anti-AFK
-warn("Anti afk running")
-LocalPlayer.Idled:Connect(function()
-	warn("Anti afk ran")
-	VirtualUser:CaptureController()
-	VirtualUser:ClickButton2(Vector2.new())
-end)
+local LocalPlayer = Players.LocalPlayer
 
 local FULL_SIZE = UDim2.new(0, 250, 0, 196)
 local MIN_SIZE = UDim2.new(0, 250, 0, 40)
 
--- GUI Kurulumu
+local function GetGuiParent()
+	local ok, coreGui = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if ok and coreGui then
+		local testOk = pcall(function()
+			local probe = Instance.new("Folder")
+			probe.Name = "__ScanProbe"
+			probe.Parent = coreGui
+			probe:Destroy()
+		end)
+		if testOk then
+			return coreGui
+		end
+	end
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+-- Удаляем старый GUI, если запускали повторно
+local guiParent = GetGuiParent()
+local oldGui = guiParent:FindFirstChild("ScanGUI")
+if oldGui then
+	oldGui:Destroy()
+end
+
+-- GUI
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "ScanGUI"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 1000
-ScreenGui.Parent = game:GetService("CoreGui")
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = guiParent
 
 local Frame = Instance.new("Frame")
+Frame.Name = "MainFrame"
 Frame.Size = FULL_SIZE
 Frame.Position = UDim2.new(0.5, -125, 0.5, -98)
 Frame.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
 Frame.BorderSizePixel = 0
-Frame.ClipsDescendants = true
+Frame.ClipsDescendants = false
+Frame.ZIndex = 1
 Frame.Parent = ScreenGui
 
 local UICorner = Instance.new("UICorner")
@@ -40,36 +60,39 @@ UICorner.Parent = Frame
 local UIStroke = Instance.new("UIStroke")
 UIStroke.Color = Color3.fromRGB(150, 0, 255)
 UIStroke.Thickness = 2
-UIStroke.Transparency = 0.5
+UIStroke.Transparency = 0.35
 UIStroke.Parent = Frame
 
 -- Название скрипта
 local EchelonLabel = Instance.new("TextLabel")
+EchelonLabel.Name = "Title"
 EchelonLabel.Size = UDim2.new(0, 120, 0, 25)
-EchelonLabel.Position = UDim2.new(0, 10, 0, 8)
+EchelonLabel.Position = UDim2.new(0, 12, 0, 8)
 EchelonLabel.BackgroundTransparency = 1
 EchelonLabel.Text = "Scan"
+EchelonLabel.TextXAlignment = Enum.TextXAlignment.Left
 EchelonLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 EchelonLabel.TextSize = 18
 EchelonLabel.Font = Enum.Font.GothamBold
+EchelonLabel.ZIndex = 5
 EchelonLabel.Parent = Frame
 
 local EchelonGlow = Instance.new("UIGradient")
 EchelonGlow.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 0, 0)),
-	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(150, 0, 255)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(100, 0, 150))
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(110, 0, 190)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(200, 90, 255)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 0, 170))
 })
 EchelonGlow.Parent = EchelonLabel
-local tweenEchelon = TweenService:Create(
+TweenService:Create(
 	EchelonGlow,
 	TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 	{ Rotation = 360 }
-)
-tweenEchelon:Play()
+):Play()
 
--- Kapatma Butonu
+-- Кнопки окна
 local CloseButton = Instance.new("TextButton")
+CloseButton.Name = "CloseButton"
 CloseButton.Size = UDim2.new(0, 25, 0, 25)
 CloseButton.Position = UDim2.new(1, -35, 0, 8)
 CloseButton.BackgroundColor3 = Color3.fromRGB(100, 0, 150)
@@ -77,14 +100,16 @@ CloseButton.Text = "X"
 CloseButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 CloseButton.TextSize = 14
 CloseButton.Font = Enum.Font.GothamBold
+CloseButton.ZIndex = 6
 CloseButton.Parent = Frame
+do
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 5)
+	c.Parent = CloseButton
+end
 
-local CloseCorner = Instance.new("UICorner")
-CloseCorner.CornerRadius = UDim.new(0, 5)
-CloseCorner.Parent = CloseButton
-
--- Küçültme Butonu
 local MinimizeButton = Instance.new("TextButton")
+MinimizeButton.Name = "MinimizeButton"
 MinimizeButton.Size = UDim2.new(0, 25, 0, 25)
 MinimizeButton.Position = UDim2.new(1, -65, 0, 8)
 MinimizeButton.BackgroundColor3 = Color3.fromRGB(50, 0, 75)
@@ -92,23 +117,27 @@ MinimizeButton.Text = "-"
 MinimizeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 MinimizeButton.TextSize = 14
 MinimizeButton.Font = Enum.Font.GothamBold
+MinimizeButton.ZIndex = 6
 MinimizeButton.Parent = Frame
+do
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 5)
+	c.Parent = MinimizeButton
+end
 
-local MinimizeCorner = Instance.new("UICorner")
-MinimizeCorner.CornerRadius = UDim.new(0, 5)
-MinimizeButton.Parent = MinimizeButton
-
--- Butonlar
+-- Фабрика кнопок
 local function CreateButton(name, yPos, height, initialText)
 	local h = height or 46
 	local Button = Instance.new("TextButton")
+	Button.Name = name .. "Button"
 	Button.Size = UDim2.new(0, 210, 0, h)
 	Button.Position = UDim2.new(0, 20, 0, yPos)
-	Button.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+	Button.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
 	Button.Text = initialText or (name .. ": OFF")
 	Button.TextColor3 = Color3.fromRGB(255, 255, 255)
 	Button.TextSize = 14
-	Button.Font = Enum.Font.Gotham
+	Button.Font = Enum.Font.GothamBold
+	Button.ZIndex = 5
 	Button.Parent = Frame
 
 	local ButtonCorner = Instance.new("UICorner")
@@ -118,73 +147,60 @@ local function CreateButton(name, yPos, height, initialText)
 	local ButtonGlow = Instance.new("UIStroke")
 	ButtonGlow.Color = Color3.fromRGB(150, 0, 255)
 	ButtonGlow.Thickness = 1.5
-	ButtonGlow.Transparency = 0.5
+	ButtonGlow.Transparency = 0.45
 	ButtonGlow.Parent = Button
 
 	Button.MouseEnter:Connect(function()
-		TweenService:Create(Button, TweenInfo.new(0.3), { Size = UDim2.new(0, 215, 0, h + 2) }):Play()
-		TweenService:Create(ButtonGlow, TweenInfo.new(0.3), { Transparency = 0 }):Play()
+		TweenService:Create(ButtonGlow, TweenInfo.new(0.2), { Transparency = 0 }):Play()
 	end)
 	Button.MouseLeave:Connect(function()
-		TweenService:Create(Button, TweenInfo.new(0.3), { Size = UDim2.new(0, 210, 0, h) }):Play()
-		TweenService:Create(ButtonGlow, TweenInfo.new(0.3), { Transparency = 0.5 }):Play()
+		TweenService:Create(ButtonGlow, TweenInfo.new(0.2), { Transparency = 0.45 }):Play()
 	end)
 
 	return Button
 end
 
-local XRayButton = CreateButton("X-Ray", 48, 46)
-local ClearButton = CreateButton("Clear", 106, 40, "Clear Highlights")
-ClearButton.BackgroundColor3 = Color3.fromRGB(32, 16, 48)
+local XRayButton = CreateButton("X-Ray", 50, 46)
+local ClearButton = CreateButton("Clear", 110, 44, "Clear Highlights")
+ClearButton.BackgroundColor3 = Color3.fromRGB(38, 18, 56)
 
--- GUI Sürükleme
-local dragging
-local dragInput
-local dragStart
-local startPos
-
-local function update(input)
-	local delta = input.Position - dragStart
-	Frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-end
+-- Перетаскивание окна
+local dragging = false
+local dragStart, startPos
 
 Frame.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 		dragging = true
 		dragStart = input.Position
 		startPos = Frame.Position
-		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then
-				dragging = false
-			end
-		end)
 	end
 end)
 
-Frame.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-		dragInput = input
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
 	end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-	if input == dragInput and dragging then
-		update(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		Frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 	end
 end)
 
--- Scan / X-Ray Logic
+-- Логика Scan / X-Ray
 local XRayActive = false
 local HIGHLIGHT_NAME = "EchelonScanHighlight"
-local TrackedHighlights = {} -- [Model] = { model = Model, hl = Highlight, isPlayer = boolean, humanoid = Humanoid?, root = BasePart? }
-local CachedNpcModels = {} -- [Model] = true
+local TrackedHighlights = {}
+local CachedNpcModels = {}
 
 local PLAYER_FILL = Color3.fromRGB(255, 130, 0)
 local PLAYER_OUTLINE = Color3.fromRGB(255, 185, 80)
 local NPC_FILL = Color3.fromRGB(255, 35, 35)
 local NPC_OUTLINE = Color3.fromRGB(255, 110, 110)
 
-local MAX_HIGHLIGHT_DISTANCE = 70 -- studs (шаги)
+local MAX_HIGHLIGHT_DISTANCE = 70
 local MAX_DISTANCE_SQ = MAX_HIGHLIGHT_DISTANCE * MAX_HIGHLIGHT_DISTANCE
 
 local NPC_MIN_HP = 1
@@ -201,6 +217,7 @@ local radarUpdateElapsed = 0
 local lowHpBlinkElapsed = 0
 local lowHpBlinkVisible = true
 local npcCacheDirty = true
+local clearToken = 0
 
 local function GetOriginPosition()
 	local char = LocalPlayer.Character
@@ -212,28 +229,42 @@ local function GetOriginPosition()
 	return cam and cam.CFrame.Position or nil
 end
 
-local function IsWithinRange(model, cachedRoot, origin)
-	if not origin then
-		return false
-	end
-	local root = cachedRoot
-	if not root or not root.Parent then
-		root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-	end
-	if not root then
-		return false
-	end
-	local delta = root.Position - origin
-	return (delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z) <= MAX_DISTANCE_SQ
-end
-
 local function IsPlayerCharacter(model)
+	if not model or not model:IsA("Model") then
+		return false
+	end
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr.Character == model then
 			return true
 		end
 	end
 	return Players:GetPlayerFromCharacter(model) ~= nil
+end
+
+local function GetModelRoot(model)
+	if not model then
+		return nil
+	end
+	local root = model:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		return root
+	end
+	if model.PrimaryPart then
+		return model.PrimaryPart
+	end
+	return model:FindFirstChildWhichIsA("BasePart")
+end
+
+local function IsWithinRange(model, cachedRoot, origin)
+	if not origin then
+		return false
+	end
+	local root = (cachedRoot and cachedRoot.Parent) and cachedRoot or GetModelRoot(model)
+	if not root then
+		return false
+	end
+	local delta = root.Position - origin
+	return (delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z) <= MAX_DISTANCE_SQ
 end
 
 local function IsNpcModel(model)
@@ -308,15 +339,22 @@ local function ApplyHighlight(model, isPlayer)
 	if not hl or not hl.Parent then
 		hl = model:FindFirstChild(HIGHLIGHT_NAME)
 		if not hl then
-			hl = Instance.new("Highlight")
-			hl.Name = HIGHLIGHT_NAME
-			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-			hl.Parent = model
+			local ok, created = pcall(function()
+				local h = Instance.new("Highlight")
+				h.Name = HIGHLIGHT_NAME
+				h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				h.Parent = model
+				return h
+			end)
+			if not ok or not created then
+				return
+			end
+			hl = created
 		end
 	end
 
 	local humanoid = model:FindFirstChildOfClass("Humanoid")
-	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	local root = GetModelRoot(model)
 	entry = {
 		model = model,
 		hl = hl,
@@ -384,7 +422,7 @@ local function RefreshPlayers()
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local char = plr.Character
 		if plr ~= LocalPlayer and char and char.Parent then
-			local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+			local root = GetModelRoot(char)
 			if IsWithinRange(char, root, origin) then
 				activePlayers[char] = true
 				ApplyHighlight(char, true)
@@ -419,7 +457,7 @@ local function RefreshNpcs()
 			if humanoid and humanoid.Health <= NPC_MIN_HP then
 				CachedNpcModels[model] = nil
 			else
-				local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+				local root = GetModelRoot(model)
 				if IsWithinRange(model, root, origin) then
 					activeNpcs[model] = true
 					ApplyHighlight(model, false)
@@ -448,11 +486,13 @@ local function UpdateRadarPulse()
 	end
 end
 
--- Инкрементальное обновление кэша NPC без полного скана мира
 local descAddedConn = Workspace.DescendantAdded:Connect(function(desc)
+	if not XRayActive then
+		return
+	end
 	if desc:IsA("Humanoid") then
 		local model = desc.Parent
-		if model and model:IsA("Model") and not IsPlayerCharacter(model) and desc.Health > NPC_MIN_HP then
+		if model and model:IsA("Model") and model ~= LocalPlayer.Character and not IsPlayerCharacter(model) and desc.Health > NPC_MIN_HP then
 			CachedNpcModels[model] = true
 		end
 	elseif desc:IsA("Model") and IsNpcModel(desc) then
@@ -527,7 +567,7 @@ XRayButton.MouseButton1Click:Connect(function()
 	npcCacheDirty = true
 
 	XRayButton.Text = "X-Ray: " .. (XRayActive and "ON" or "OFF")
-	XRayButton.BackgroundColor3 = XRayActive and Color3.fromRGB(150, 0, 255) or Color3.fromRGB(20, 20, 20)
+	XRayButton.BackgroundColor3 = XRayActive and Color3.fromRGB(150, 0, 255) or Color3.fromRGB(24, 24, 28)
 
 	if XRayActive then
 		RebuildNpcCache()
@@ -548,9 +588,11 @@ ClearButton.MouseButton1Click:Connect(function()
 	npcRangeElapsed = 0
 	npcCacheDirty = true
 
+	clearToken += 1
+	local currentToken = clearToken
 	ClearButton.Text = "Cleared!"
 	task.delay(0.6, function()
-		if ClearButton and ClearButton.Parent then
+		if currentToken == clearToken and ClearButton and ClearButton.Parent then
 			ClearButton.Text = "Clear Highlights"
 		end
 	end)
@@ -562,7 +604,6 @@ ClearButton.MouseButton1Click:Connect(function()
 	end
 end)
 
--- Buton İşlevleri
 CloseButton.MouseButton1Click:Connect(function()
 	XRayActive = false
 	if ScanConnection then
