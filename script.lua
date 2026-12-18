@@ -190,8 +190,8 @@ local SpecConnection = nil
 local AIM_SMOOTHNESS = 0.22
 
 -- Настройки конуса лучей (секторов) от камеры игрока
-local CONE_MAX_ANGLE_DEG = 55 -- максимальный угол конуса от центра взгляда
-local CONE_DEADZONE_DEG = 6 -- мёртвая зона по центру, чтобы не дёргало
+local CONE_MAX_ANGLE_DEG = 15 -- максимальный угол конуса от центра взгляда
+local CONE_DEADZONE_DEG = 3 -- мёртвая зона по центру, чтобы не дёргало
 local lastConeDir = "NONE"
 
 -- Подключи сюда свою логику реакции постройки на направление ("LEFT", "RIGHT", "UP", "DOWN", "NONE")
