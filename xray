@@ -192,30 +192,44 @@ end)
 -- Логика Scan / X-Ray
 local XRayActive = false
 local HIGHLIGHT_NAME = "EchelonScanHighlight"
-local TrackedHighlights = {}
-local CachedNpcModels = {}
+local TrackedHighlights = {} -- [Model] = { model, hl, isPlayer, humanoid, root }
+local CachedNpcModels = {}   -- [Model] = true
 
 local PLAYER_FILL = Color3.fromRGB(255, 130, 0)
 local PLAYER_OUTLINE = Color3.fromRGB(255, 185, 80)
 local NPC_FILL = Color3.fromRGB(255, 35, 35)
 local NPC_OUTLINE = Color3.fromRGB(255, 110, 110)
 
-local MAX_HIGHLIGHT_DISTANCE = 70
-local MAX_DISTANCE_SQ = MAX_HIGHLIGHT_DISTANCE * MAX_HIGHLIGHT_DISTANCE
+-- Дистанции
+local MAX_PLAYER_DISTANCE = 200
+local MAX_PLAYER_DISTANCE_SQ = MAX_PLAYER_DISTANCE * MAX_PLAYER_DISTANCE
+local MAX_NPC_DISTANCE = 140
+local MAX_NPC_DISTANCE_SQ = MAX_NPC_DISTANCE * MAX_NPC_DISTANCE
 
+-- Неполная подсветка (~60% видимости заливки)
+local BASE_FILL_TRANSPARENCY = 0.40
+local BASE_OUTLINE_TRANSPARENCY = 0.35
+
+-- Пороги и интервалы
 local NPC_MIN_HP = 1
 local LOW_HP_THRESHOLD = 30
 local PLAYER_SCAN_INTERVAL = 2.0
 local NPC_RANGE_INTERVAL = 0.4
 local NPC_CACHE_INTERVAL = 4.0
 local RADAR_PULSE_PERIOD = 2.0
-local RADAR_UPDATE_INTERVAL = 0.1
+local VISUAL_UPDATE_INTERVAL = 0.1
 local LOW_HP_BLINK_INTERVAL = 0.5
 
+-- Массовое мигание, если целей > 7
+local CROWD_BLINK_THRESHOLD = 7
+local CROWD_BLINK_INTERVAL = 1.5
+
 local radarClock = 0
-local radarUpdateElapsed = 0
+local visualUpdateElapsed = 0
 local lowHpBlinkElapsed = 0
 local lowHpBlinkVisible = true
+local crowdBlinkElapsed = 0
+local crowdBlinkVisible = true
 local npcCacheDirty = true
 local clearToken = 0
 
@@ -255,7 +269,7 @@ local function GetModelRoot(model)
 	return model:FindFirstChildWhichIsA("BasePart")
 end
 
-local function IsWithinRange(model, cachedRoot, origin)
+local function IsWithinRange(model, cachedRoot, origin, maxDistSq)
 	if not origin then
 		return false
 	end
@@ -264,7 +278,7 @@ local function IsWithinRange(model, cachedRoot, origin)
 		return false
 	end
 	local delta = root.Position - origin
-	return (delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z) <= MAX_DISTANCE_SQ
+	return (delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z) <= maxDistSq
 end
 
 local function IsNpcModel(model)
@@ -297,35 +311,58 @@ local function RebuildNpcCache()
 	npcCacheDirty = false
 end
 
+local function GetActiveTargetCount()
+	local count = 0
+	for _, entry in pairs(TrackedHighlights) do
+		if entry and entry.hl and entry.hl.Parent then
+			count += 1
+		end
+	end
+	return count
+end
+
 local function ComputeRadarTransparency(phase01)
 	local pulse = math.exp(-phase01 * 4.2)
-	local fillT = 1 - (pulse * 0.65)
-	local outlineT = 1 - (pulse * 0.95)
+	-- Максимум 60% видимости заливки (FillTransparency от 0.40 до 1.0)
+	local fillT = 1 - (pulse * (1 - BASE_FILL_TRANSPARENCY))
+	local outlineT = 1 - (pulse * (1 - BASE_OUTLINE_TRANSPARENCY))
 	return fillT, outlineT
 end
 
-local function ApplyPlayerVisuals(entry, phase01)
+local function ApplyEntryVisuals(entry, phase01, isCrowdMode)
 	local hl = entry.hl
 	if not hl or not hl.Parent then
 		return
 	end
 
-	local humanoid = entry.humanoid
-	if not humanoid or not humanoid.Parent then
-		humanoid = entry.model and entry.model:FindFirstChildOfClass("Humanoid")
-		entry.humanoid = humanoid
-	end
-
-	local lowHp = humanoid and humanoid.Health > 0 and humanoid.Health <= LOW_HP_THRESHOLD
-	if lowHp and not lowHpBlinkVisible then
+	-- Если целей > 7, все цели мигают синхронно раз в 1.5 сек
+	if isCrowdMode and not crowdBlinkVisible then
 		hl.FillTransparency = 1
 		hl.OutlineTransparency = 1
 		return
 	end
 
-	local fillT, outlineT = ComputeRadarTransparency(phase01)
-	hl.FillTransparency = fillT
-	hl.OutlineTransparency = outlineT
+	if entry.isPlayer then
+		local humanoid = entry.humanoid
+		if not humanoid or not humanoid.Parent then
+			humanoid = entry.model and entry.model:FindFirstChildOfClass("Humanoid")
+			entry.humanoid = humanoid
+		end
+
+		local lowHp = humanoid and humanoid.Health > 0 and humanoid.Health <= LOW_HP_THRESHOLD
+		if lowHp and not lowHpBlinkVisible then
+			hl.FillTransparency = 1
+			hl.OutlineTransparency = 1
+			return
+		end
+
+		local fillT, outlineT = ComputeRadarTransparency(phase01)
+		hl.FillTransparency = fillT
+		hl.OutlineTransparency = outlineT
+	else
+		hl.FillTransparency = BASE_FILL_TRANSPARENCY
+		hl.OutlineTransparency = BASE_OUTLINE_TRANSPARENCY
+	end
 end
 
 local function ApplyHighlight(model, isPlayer)
@@ -368,14 +405,14 @@ local function ApplyHighlight(model, isPlayer)
 	if isPlayer then
 		hl.FillColor = PLAYER_FILL
 		hl.OutlineColor = PLAYER_OUTLINE
-		local phase01 = (radarClock % RADAR_PULSE_PERIOD) / RADAR_PULSE_PERIOD
-		ApplyPlayerVisuals(entry, phase01)
 	else
 		hl.FillColor = NPC_FILL
 		hl.OutlineColor = NPC_OUTLINE
-		hl.FillTransparency = 0.45
-		hl.OutlineTransparency = 0.05
 	end
+
+	local phase01 = (radarClock % RADAR_PULSE_PERIOD) / RADAR_PULSE_PERIOD
+	local isCrowdMode = GetActiveTargetCount() > CROWD_BLINK_THRESHOLD
+	ApplyEntryVisuals(entry, phase01, isCrowdMode)
 end
 
 local function RemoveHighlight(model)
@@ -423,7 +460,7 @@ local function RefreshPlayers()
 		local char = plr.Character
 		if plr ~= LocalPlayer and char and char.Parent then
 			local root = GetModelRoot(char)
-			if IsWithinRange(char, root, origin) then
+			if IsWithinRange(char, root, origin, MAX_PLAYER_DISTANCE_SQ) then
 				activePlayers[char] = true
 				ApplyHighlight(char, true)
 			end
@@ -458,7 +495,7 @@ local function RefreshNpcs()
 				CachedNpcModels[model] = nil
 			else
 				local root = GetModelRoot(model)
-				if IsWithinRange(model, root, origin) then
+				if IsWithinRange(model, root, origin, MAX_NPC_DISTANCE_SQ) then
 					activeNpcs[model] = true
 					ApplyHighlight(model, false)
 				end
@@ -477,11 +514,12 @@ local function RefreshNpcs()
 	end
 end
 
-local function UpdateRadarPulse()
+local function UpdateAllVisuals()
 	local phase01 = (radarClock % RADAR_PULSE_PERIOD) / RADAR_PULSE_PERIOD
+	local isCrowdMode = GetActiveTargetCount() > CROWD_BLINK_THRESHOLD
 	for _, entry in pairs(TrackedHighlights) do
-		if entry and entry.isPlayer and entry.hl and entry.hl.Parent then
-			ApplyPlayerVisuals(entry, phase01)
+		if entry and entry.hl and entry.hl.Parent then
+			ApplyEntryVisuals(entry, phase01, isCrowdMode)
 		end
 	end
 end
@@ -519,16 +557,23 @@ local ScanConnection = RunService.Heartbeat:Connect(function(dt)
 	end
 
 	radarClock += dt
-	radarUpdateElapsed += dt
-	if radarUpdateElapsed >= RADAR_UPDATE_INTERVAL then
-		radarUpdateElapsed = 0
-		UpdateRadarPulse()
-	end
 
 	lowHpBlinkElapsed += dt
 	if lowHpBlinkElapsed >= LOW_HP_BLINK_INTERVAL then
 		lowHpBlinkElapsed -= LOW_HP_BLINK_INTERVAL
 		lowHpBlinkVisible = not lowHpBlinkVisible
+	end
+
+	crowdBlinkElapsed += dt
+	if crowdBlinkElapsed >= CROWD_BLINK_INTERVAL then
+		crowdBlinkElapsed -= CROWD_BLINK_INTERVAL
+		crowdBlinkVisible = not crowdBlinkVisible
+	end
+
+	visualUpdateElapsed += dt
+	if visualUpdateElapsed >= VISUAL_UPDATE_INTERVAL then
+		visualUpdateElapsed = 0
+		UpdateAllVisuals()
 	end
 
 	playerElapsed += dt
@@ -559,9 +604,11 @@ end)
 XRayButton.MouseButton1Click:Connect(function()
 	XRayActive = not XRayActive
 	radarClock = 0
-	radarUpdateElapsed = 0
+	visualUpdateElapsed = 0
 	lowHpBlinkElapsed = 0
 	lowHpBlinkVisible = true
+	crowdBlinkElapsed = 0
+	crowdBlinkVisible = true
 	playerElapsed = PLAYER_SCAN_INTERVAL
 	npcRangeElapsed = NPC_RANGE_INTERVAL
 	npcCacheDirty = true
@@ -581,9 +628,11 @@ end)
 ClearButton.MouseButton1Click:Connect(function()
 	ClearAllHighlightsDeep()
 	radarClock = 0
-	radarUpdateElapsed = 0
+	visualUpdateElapsed = 0
 	lowHpBlinkElapsed = 0
 	lowHpBlinkVisible = true
+	crowdBlinkElapsed = 0
+	crowdBlinkVisible = true
 	playerElapsed = 0
 	npcRangeElapsed = 0
 	npcCacheDirty = true
