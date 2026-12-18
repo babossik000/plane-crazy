@@ -14,6 +14,9 @@ LocalPlayer.Idled:Connect(function()
 	VirtualUser:ClickButton2(Vector2.new())
 end)
 
+local FULL_SIZE = UDim2.new(0, 250, 0, 196)
+local MIN_SIZE = UDim2.new(0, 250, 0, 40)
+
 -- GUI Kurulumu (на базе первого скрипта)
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "ScanGUI"
@@ -23,10 +26,11 @@ ScreenGui.DisplayOrder = 1000
 ScreenGui.Parent = game:GetService("CoreGui")
 
 local Frame = Instance.new("Frame")
-Frame.Size = UDim2.new(0, 250, 0, 150)
-Frame.Position = UDim2.new(0.5, -125, 0.5, -75)
+Frame.Size = FULL_SIZE
+Frame.Position = UDim2.new(0.5, -125, 0.5, -98)
 Frame.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
 Frame.BorderSizePixel = 0
+Frame.ClipsDescendants = true
 Frame.Parent = ScreenGui
 
 local UICorner = Instance.new("UICorner")
@@ -94,13 +98,14 @@ local MinimizeCorner = Instance.new("UICorner")
 MinimizeCorner.CornerRadius = UDim.new(0, 5)
 MinimizeCorner.Parent = MinimizeButton
 
--- Buton
-local function CreateButton(name, yPos)
+-- Butonlar
+local function CreateButton(name, yPos, height, initialText)
+	local h = height or 46
 	local Button = Instance.new("TextButton")
-	Button.Size = UDim2.new(0, 210, 0, 46)
+	Button.Size = UDim2.new(0, 210, 0, h)
 	Button.Position = UDim2.new(0, 20, 0, yPos)
 	Button.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	Button.Text = name .. ": OFF"
+	Button.Text = initialText or (name .. ": OFF")
 	Button.TextColor3 = Color3.fromRGB(255, 255, 255)
 	Button.TextSize = 14
 	Button.Font = Enum.Font.Gotham
@@ -117,18 +122,20 @@ local function CreateButton(name, yPos)
 	ButtonGlow.Parent = Button
 
 	Button.MouseEnter:Connect(function()
-		TweenService:Create(Button, TweenInfo.new(0.3), { Size = UDim2.new(0, 215, 0, 48) }):Play()
+		TweenService:Create(Button, TweenInfo.new(0.3), { Size = UDim2.new(0, 215, 0, h + 2) }):Play()
 		TweenService:Create(ButtonGlow, TweenInfo.new(0.3), { Transparency = 0 }):Play()
 	end)
 	Button.MouseLeave:Connect(function()
-		TweenService:Create(Button, TweenInfo.new(0.3), { Size = UDim2.new(0, 210, 0, 46) }):Play()
+		TweenService:Create(Button, TweenInfo.new(0.3), { Size = UDim2.new(0, 210, 0, h) }):Play()
 		TweenService:Create(ButtonGlow, TweenInfo.new(0.3), { Transparency = 0.5 }):Play()
 	end)
 
 	return Button
 end
 
-local XRayButton = CreateButton("X-Ray", 66)
+local XRayButton = CreateButton("X-Ray", 48, 46)
+local ClearButton = CreateButton("Clear", 106, 40, "Clear Highlights")
+ClearButton.BackgroundColor3 = Color3.fromRGB(32, 16, 48)
 
 -- GUI Sürükleme
 local dragging
@@ -166,20 +173,26 @@ UserInputService.InputChanged:Connect(function(input)
 	end
 end)
 
--- X-Ray Logic
+-- Scan / X-Ray Logic
 local XRayActive = false
 local HIGHLIGHT_NAME = "EchelonScanHighlight"
-local TrackedHighlights = {} -- [Model] = { hl = Highlight, isPlayer = boolean, humanoid = Humanoid? }
+local TrackedHighlights = {} -- [Model] = { model = Model, hl = Highlight, isPlayer = boolean, humanoid = Humanoid? }
 
-local PLAYER_FILL = Color3.fromRGB(255, 130, 0) -- оранжевый
+local PLAYER_FILL = Color3.fromRGB(255, 130, 0)
 local PLAYER_OUTLINE = Color3.fromRGB(255, 185, 80)
-local NPC_FILL = Color3.fromRGB(255, 35, 35) -- красный
+local NPC_FILL = Color3.fromRGB(255, 35, 35)
 local NPC_OUTLINE = Color3.fromRGB(255, 110, 110)
 
+local NPC_MIN_HP = 1
 local LOW_HP_THRESHOLD = 30
-local BLINK_INTERVAL = 0.5
-local blinkElapsed = 0
-local blinkVisible = true
+local PLAYER_SCAN_INTERVAL = 2.0
+local NPC_SCAN_INTERVAL = 0.5
+local RADAR_PULSE_PERIOD = 2.0
+local LOW_HP_BLINK_INTERVAL = 0.5
+
+local radarClock = 0
+local lowHpBlinkElapsed = 0
+local lowHpBlinkVisible = true
 
 local function IsPlayerCharacter(model)
 	for _, plr in ipairs(Players:GetPlayers()) do
@@ -200,7 +213,7 @@ local function IsNpcModel(model)
 
 	local humanoid = model:FindFirstChildOfClass("Humanoid")
 	if humanoid then
-		return humanoid.Health > 0
+		return humanoid.Health > NPC_MIN_HP
 	end
 
 	if model:FindFirstChild("HumanoidRootPart") and model:FindFirstChildOfClass("AnimationController") then
@@ -210,15 +223,35 @@ local function IsNpcModel(model)
 	return false
 end
 
-local function ApplyHighlightTransparency(hl, visible)
-	if not visible then
+local function ComputeRadarTransparency(phase01)
+	local pulse = math.exp(-phase01 * 4.2)
+	local fillT = 1 - (pulse * 0.65)
+	local outlineT = 1 - (pulse * 0.95)
+	return fillT, outlineT
+end
+
+local function ApplyPlayerVisuals(entry, phase01)
+	local hl = entry.hl
+	if not hl or not hl.Parent then
+		return
+	end
+
+	local humanoid = entry.humanoid
+	if not humanoid or not humanoid.Parent then
+		humanoid = entry.model and entry.model:FindFirstChildOfClass("Humanoid")
+		entry.humanoid = humanoid
+	end
+
+	local lowHp = humanoid and humanoid.Health > 0 and humanoid.Health <= LOW_HP_THRESHOLD
+	if lowHp and not lowHpBlinkVisible then
 		hl.FillTransparency = 1
 		hl.OutlineTransparency = 1
 		return
 	end
 
-	hl.FillTransparency = 0.45
-	hl.OutlineTransparency = 0.05
+	local fillT, outlineT = ComputeRadarTransparency(phase01)
+	hl.FillTransparency = fillT
+	hl.OutlineTransparency = outlineT
 end
 
 local function ApplyHighlight(model, isPlayer)
@@ -240,22 +273,25 @@ local function ApplyHighlight(model, isPlayer)
 	end
 
 	local humanoid = model:FindFirstChildOfClass("Humanoid")
-	TrackedHighlights[model] = {
+	entry = {
+		model = model,
 		hl = hl,
 		isPlayer = isPlayer,
 		humanoid = humanoid,
 	}
+	TrackedHighlights[model] = entry
 
 	hl.Enabled = true
 	if isPlayer then
 		hl.FillColor = PLAYER_FILL
 		hl.OutlineColor = PLAYER_OUTLINE
-		local lowHp = humanoid and humanoid.Health > 0 and humanoid.Health <= LOW_HP_THRESHOLD
-		ApplyHighlightTransparency(hl, lowHp and blinkVisible or true)
+		local phase01 = (radarClock % RADAR_PULSE_PERIOD) / RADAR_PULSE_PERIOD
+		ApplyPlayerVisuals(entry, phase01)
 	else
 		hl.FillColor = NPC_FILL
 		hl.OutlineColor = NPC_OUTLINE
-		ApplyHighlightTransparency(hl, true)
+		hl.FillTransparency = 0.45
+		hl.OutlineTransparency = 0.05
 	end
 end
 
@@ -281,77 +317,95 @@ local function ClearAllHighlights()
 		end
 		TrackedHighlights[model] = nil
 	end
-end
 
-local function UpdatePlayerBlink()
-	for model, entry in pairs(TrackedHighlights) do
-		if entry and entry.isPlayer and entry.hl and entry.hl.Parent then
-			local humanoid = entry.humanoid
-			if not humanoid or not humanoid.Parent then
-				humanoid = model:FindFirstChildOfClass("Humanoid")
-				entry.humanoid = humanoid
-			end
-
-			local lowHp = humanoid and humanoid.Health > 0 and humanoid.Health <= LOW_HP_THRESHOLD
-			ApplyHighlightTransparency(entry.hl, lowHp and blinkVisible or true)
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("Highlight") and desc.Name == HIGHLIGHT_NAME then
+			desc:Destroy()
 		end
 	end
 end
 
-local function RefreshHighlights()
+local function RefreshPlayers()
 	if not XRayActive then
-		ClearAllHighlights()
 		return
 	end
 
-	local activeModels = {}
-
+	local activePlayers = {}
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= LocalPlayer and plr.Character then
-			activeModels[plr.Character] = true
+			activePlayers[plr.Character] = true
 			ApplyHighlight(plr.Character, true)
 		end
 	end
 
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("Model") and not activeModels[desc] and IsNpcModel(desc) then
-			activeModels[desc] = true
-			ApplyHighlight(desc, false)
-		end
-	end
-
 	for model, entry in pairs(TrackedHighlights) do
-		local deadNpc = false
-		if entry and not entry.isPlayer then
-			local humanoid = entry.humanoid or model:FindFirstChildOfClass("Humanoid")
-			if humanoid and humanoid.Health <= 0 then
-				deadNpc = true
-			end
-		end
-
-		if deadNpc or not activeModels[model] or not model.Parent then
+		if entry and entry.isPlayer and (not activePlayers[model] or not model.Parent) then
 			RemoveHighlight(model)
 		end
 	end
 end
 
-local scanElapsed = 0
+local function RefreshNpcs()
+	if not XRayActive then
+		return
+	end
+
+	local activeNpcs = {}
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("Model") and not (TrackedHighlights[desc] and TrackedHighlights[desc].isPlayer) and IsNpcModel(desc) then
+			activeNpcs[desc] = true
+			ApplyHighlight(desc, false)
+		end
+	end
+
+	for model, entry in pairs(TrackedHighlights) do
+		if entry and not entry.isPlayer then
+			local humanoid = entry.humanoid or model:FindFirstChildOfClass("Humanoid")
+			local deadOrLowNpc = humanoid and humanoid.Health <= NPC_MIN_HP
+			if deadOrLowNpc or not activeNpcs[model] or not model.Parent then
+				RemoveHighlight(model)
+			end
+		end
+	end
+end
+
+local function UpdateRadarPulse()
+	local phase01 = (radarClock % RADAR_PULSE_PERIOD) / RADAR_PULSE_PERIOD
+	for _, entry in pairs(TrackedHighlights) do
+		if entry and entry.isPlayer and entry.hl and entry.hl.Parent then
+			ApplyPlayerVisuals(entry, phase01)
+		end
+	end
+end
+
+local playerElapsed = PLAYER_SCAN_INTERVAL
+local npcElapsed = NPC_SCAN_INTERVAL
+
 local ScanConnection = RunService.Heartbeat:Connect(function(dt)
 	if not XRayActive then
 		return
 	end
 
-	blinkElapsed += dt
-	if blinkElapsed >= BLINK_INTERVAL then
-		blinkElapsed -= BLINK_INTERVAL
-		blinkVisible = not blinkVisible
-		UpdatePlayerBlink()
+	radarClock += dt
+
+	lowHpBlinkElapsed += dt
+	if lowHpBlinkElapsed >= LOW_HP_BLINK_INTERVAL then
+		lowHpBlinkElapsed -= LOW_HP_BLINK_INTERVAL
+		lowHpBlinkVisible = not lowHpBlinkVisible
 	end
 
-	scanElapsed += dt
-	if scanElapsed >= 0.5 then
-		scanElapsed = 0
-		RefreshHighlights()
+	UpdateRadarPulse()
+
+	playerElapsed += dt
+	if playerElapsed >= PLAYER_SCAN_INTERVAL then
+		playerElapsed = 0
+		RefreshPlayers()
+	end
+
+	npcElapsed += dt
+	if npcElapsed >= NPC_SCAN_INTERVAL then
+		npcElapsed = 0
+		RefreshNpcs()
 	end
 end)
 
@@ -363,11 +417,42 @@ end)
 
 XRayButton.MouseButton1Click:Connect(function()
 	XRayActive = not XRayActive
-	blinkElapsed = 0
-	blinkVisible = true
+	radarClock = 0
+	lowHpBlinkElapsed = 0
+	lowHpBlinkVisible = true
+	playerElapsed = PLAYER_SCAN_INTERVAL
+	npcElapsed = NPC_SCAN_INTERVAL
+
 	XRayButton.Text = "X-Ray: " .. (XRayActive and "ON" or "OFF")
 	XRayButton.BackgroundColor3 = XRayActive and Color3.fromRGB(150, 0, 255) or Color3.fromRGB(20, 20, 20)
-	RefreshHighlights()
+
+	if XRayActive then
+		RefreshPlayers()
+		RefreshNpcs()
+	else
+		ClearAllHighlights()
+	end
+end)
+
+ClearButton.MouseButton1Click:Connect(function()
+	ClearAllHighlights()
+	radarClock = 0
+	lowHpBlinkElapsed = 0
+	lowHpBlinkVisible = true
+	playerElapsed = 0
+	npcElapsed = 0
+
+	ClearButton.Text = "Cleared!"
+	task.delay(0.6, function()
+		if ClearButton and ClearButton.Parent then
+			ClearButton.Text = "Clear Highlights"
+		end
+	end)
+
+	if XRayActive then
+		RefreshPlayers()
+		RefreshNpcs()
+	end
 end)
 
 -- Buton İşlevleri
@@ -386,5 +471,6 @@ MinimizeButton.MouseButton1Click:Connect(function()
 	Minimized = not Minimized
 	MinimizeButton.Text = Minimized and "+" or "-"
 	XRayButton.Visible = not Minimized
-	Frame.Size = Minimized and UDim2.new(0, 250, 0, 40) or UDim2.new(0, 250, 0, 150)
+	ClearButton.Visible = not Minimized
+	Frame.Size = Minimized and MIN_SIZE or FULL_SIZE
 end)
