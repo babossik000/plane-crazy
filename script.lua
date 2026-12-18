@@ -46,9 +46,9 @@ local FrameScale = Instance.new("UIScale")
 FrameScale.Scale = 0.92
 FrameScale.Parent = Frame
 
--- Заголовок (название изменено без правок стиля)
+-- Заголовок
 local TitleLabel = Instance.new("TextLabel")
-TitleLabel.Size = UDim2.new(0, 140, 0, 25)
+TitleLabel.Size = UDim2.new(0, 110, 0, 25)
 TitleLabel.Position = UDim2.new(0, 12, 0, 8)
 TitleLabel.BackgroundTransparency = 1
 TitleLabel.Text = "Echo Spec"
@@ -71,6 +71,18 @@ TweenService:Create(
 	TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 	{ Rotation = 360 }
 ):Play()
+
+-- Расстояние от камеры до выбранного игрока (справа от Echo Spec)
+local DistanceLabel = Instance.new("TextLabel")
+DistanceLabel.Size = UDim2.new(0, 72, 0, 25)
+DistanceLabel.Position = UDim2.new(1, -142, 0, 8)
+DistanceLabel.BackgroundTransparency = 1
+DistanceLabel.Text = "-- m"
+DistanceLabel.TextXAlignment = Enum.TextXAlignment.Right
+DistanceLabel.TextColor3 = Color3.fromRGB(190, 150, 255)
+DistanceLabel.TextSize = 13
+DistanceLabel.Font = Enum.Font.GothamMedium
+DistanceLabel.Parent = Frame
 
 -- Кнопки управления окном
 local CloseButton = Instance.new("TextButton")
@@ -151,7 +163,25 @@ SpecStroke.Parent = SpecButton
 local SelectedPlayer = nil
 local SpecActive = false
 local SpecConnection = nil
-local AIM_SMOOTHNESS = 0.22 -- 0..1: меньше = плавнее, ближе к 1 = резче
+local AIM_SMOOTHNESS = 0.22
+
+local function UpdateDistance()
+	if not SelectedPlayer or not SelectedPlayer.Parent then
+		DistanceLabel.Text = "-- m"
+		return
+	end
+
+	local targetChar = SelectedPlayer.Character
+	local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+	local currentCam = workspace.CurrentCamera
+	if not targetRoot or not currentCam then
+		DistanceLabel.Text = "-- m"
+		return
+	end
+
+	local dist = (currentCam.CFrame.Position - targetRoot.Position).Magnitude
+	DistanceLabel.Text = string.format("%.0f m", dist)
+end
 
 local function StopSpec()
 	SpecActive = false
@@ -186,14 +216,17 @@ local function StartSpec(targetPlayer)
 			return
 		end
 
-		local camPos = Camera.CFrame.Position
+		local currentCam = workspace.CurrentCamera
+		local camPos = currentCam.CFrame.Position
 		local aimPoint = targetRoot.Position + Vector3.new(0, 1.5, 0)
 		local desiredCFrame = CFrame.lookAt(camPos, aimPoint)
 
-		-- Сохраняем позицию камеры (1-е или 3-е лицо), меняем только направление взгляда
-		Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, AIM_SMOOTHNESS)
+		currentCam.CFrame = currentCam.CFrame:Lerp(desiredCFrame, AIM_SMOOTHNESS)
 	end)
 end
+
+-- Постоянное обновление дистанции до выбранного игрока
+local DistanceConnection = RunService.RenderStepped:Connect(UpdateDistance)
 
 -- Пересчёт списка игроков
 local function RefreshPlayerList()
@@ -218,6 +251,7 @@ local function RefreshPlayerList()
 			btn.MouseButton1Click:Connect(function()
 				SelectedPlayer = plr
 				SelectedLabel.Text = "Target: " .. plr.Name
+				UpdateDistance()
 				RefreshPlayerList()
 				if SpecActive then
 					StartSpec(SelectedPlayer)
@@ -235,6 +269,7 @@ Players.PlayerRemoving:Connect(function(plr)
 	if plr == SelectedPlayer then
 		SelectedPlayer = nil
 		SelectedLabel.Text = "Target: none"
+		DistanceLabel.Text = "-- m"
 		StopSpec()
 	end
 	RefreshPlayerList()
@@ -288,6 +323,10 @@ CloseButton.MouseButton1Click:Connect(function()
 	end
 	Closing = true
 	StopSpec()
+	if DistanceConnection then
+		DistanceConnection:Disconnect()
+		DistanceConnection = nil
+	end
 
 	local closeSizeTween = TweenService:Create(
 		Frame,
@@ -324,6 +363,7 @@ MinimizeButton.MouseButton1Click:Connect(function()
 	MinimizeButton.Text = Minimized and "+" or "-"
 
 	if not Minimized then
+		DistanceLabel.Visible = true
 		SelectedLabel.Visible = true
 		PlayerList.Visible = true
 		SpecButton.Visible = true
@@ -339,6 +379,7 @@ MinimizeButton.MouseButton1Click:Connect(function()
 	if Minimized then
 		tween.Completed:Connect(function()
 			if Minimized and not Closing then
+				DistanceLabel.Visible = false
 				SelectedLabel.Visible = false
 				PlayerList.Visible = false
 				SpecButton.Visible = false
